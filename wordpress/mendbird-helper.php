@@ -3,7 +3,7 @@
  * Plugin Name:       Mendbird Helper
  * Plugin URI:        https://mendbird.com/helper
  * Description:       Lets Mendbird read the exact version of WordPress, your plugins, your theme, PHP, your database and the server's system packages, so it can check each one against the lists of known security flaws every morning. It only reads, sends no content or personal details, and answers only Mendbird. See what it sends under Tools, Mendbird helper.
- * Version:           1.2.0
+ * Version:           1.3.0
  * Requires at least: 5.5
  * Requires PHP:      7.4
  * Author:            Mendbird
@@ -40,7 +40,7 @@ defined( 'ABSPATH' ) || exit;
 // wordpress.org, which is connected from Tools, Mendbird helper instead. "Make a new key" in your account retires it.
 define( 'MENDBIRD_HELPER_KEY', '__MENDBIRD_KEY__' );
 define( 'MENDBIRD_HELPER_HOST', '__MENDBIRD_HOST__' );
-define( 'MENDBIRD_HELPER_VERSION', '1.2.0' );
+define( 'MENDBIRD_HELPER_VERSION', '1.3.0' );
 if ( ! defined( 'MENDBIRD_HELPER_URL' ) ) {
 	define( 'MENDBIRD_HELPER_URL', 'https://mendbird.com' );
 }
@@ -64,6 +64,25 @@ function mendbird_helper_site() {
 }
 
 /**
+ * One installed Debian or Ubuntu package, named by its source package as security notices are: "Source: glibc
+ * (2.41-12)" gives the name, and the version when that differs. Null for a package left out.
+ * Debian and Ubuntu build the kernel, its headers and its tools from one source package (linux, or linux-aws and
+ * the like). Only an installed kernel image is the running kernel: a container has none, and the headers it may carry
+ * (linux-libc-dev) never run, so those are left out. A signed image comes from linux-signed-amd64 or linux-signed-aws but
+ * carries the kernel's own version, so it goes under the kernel's name.
+ */
+function mendbird_helper_deb( $package, $version, $entry ) {
+	$source = preg_match( '/^Source: (\S+)(?: \((\S+)\))?/m', $entry, $s ) ? array( $s[1], isset( $s[2] ) ? $s[2] : $version ) : array( $package, $version );
+	if ( preg_match( '/^linux(?:-signed)?(?:-(?:amd64|arm64|i386|hwe|aws|azure|gcp|gke|oracle|kvm|lowlatency|oem|raspi|ibm|nvidia|realtime)[\w.-]*)?$/', $source[0] ) ) {
+		if ( ! preg_match( '/^linux-image-(?:unsigned-)?\d/', $package ) ) {
+			return null;
+		}
+		$source = array( preg_replace( '/^linux-signed(?:-(?:amd64|arm64|i386)$)?/', 'linux', $source[0] ), $version );
+	}
+	return array( 'kind' => 'deb', 'name' => $source[0], 'version' => $source[1] );
+}
+
+/**
  * The server's system and its packages, from the files its package manager keeps (dpkg on Debian and Ubuntu, apk on
  * Alpine). Systems patch the web server, PHP and the database without changing their headline version, so this is
  * what tells a patched server from an old one. Nothing is run; on a host that keeps these files out of reach, nothing
@@ -81,12 +100,10 @@ function mendbird_helper_system() {
 			if ( ! preg_match( '/^Status: .* installed$/m', $entry ) || ! preg_match( '/^Package: (\S+)/m', $entry, $name ) || ! preg_match( '/^Version: (\S+)/m', $entry, $version ) ) {
 				continue;
 			}
-			// "Source: glibc (2.41-12)" names the source package, as security notices do, and its version.
-			if ( preg_match( '/^Source: (\S+)(?: \((\S+)\))?/m', $entry, $source ) ) {
-				$name[1]    = $source[1];
-				$version[1] = isset( $source[2] ) ? $source[2] : $version[1];
+			$deb = mendbird_helper_deb( $name[1], $version[1], $entry );
+			if ( $deb ) {
+				$packages[ 'deb ' . $deb['name'] . ' ' . $deb['version'] ] = $deb;
 			}
-			$packages[ 'deb ' . $name[1] . ' ' . $version[1] ] = array( 'kind' => 'deb', 'name' => $name[1], 'version' => $version[1] );
 		}
 	} elseif ( @is_readable( '/lib/apk/db/installed' ) ) {
 		foreach ( preg_split( '/\n\n+/', (string) @file_get_contents( '/lib/apk/db/installed' ) ) as $entry ) {

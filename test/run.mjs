@@ -1,6 +1,6 @@
 // Runs each helper for real, in Docker, and checks it from the outside the way Mendbird talks to it.
 //   node helpers/test/run.mjs            everything
-//   node helpers/test/run.mjs linux      one part: wordpress, php, laravel, linux, apps or github
+//   node helpers/test/run.mjs linux      one part: wordpress, php, laravel, linux, kernel, apps or github
 // Needs Docker. Uses its own copy of the signing rules (HMAC-SHA256 over "pull:host:time", "reply:time:body" and
 // "push:time:body"), so it checks the helpers against the published design, not against Mendbird's code.
 import { execFile, execFileSync } from "node:child_process";
@@ -248,6 +248,44 @@ async function linux() {
   } finally { server.close(); }
 }
 
+// The kernel. GardenSite, 17 Dec 2026: its container on AWS Fargate has no kernel, only the kernel's headers
+// (linux-libc-dev, built from the linux source package), and every helper sent those as the kernel, so Mendbird asked
+// for a kernel update and restart that nobody can do. All four helpers read the same Debian container, first as it is,
+// then with a signed kernel image added to dpkg's records, which must be sent as linux with the image's own version.
+const IMAGE = `Package: linux-image-6.1.0-28-cloud-arm64
+Status: install ok installed
+Maintainer: Test <test@example.com>
+Architecture: all
+Source: linux-signed-arm64 (6.1.119+1)
+Version: 6.1.119-1
+Description: a kernel image, for the test only
+`;
+async function kernel() {
+  console.log("\nThe kernel, in a container and on a server");
+  mkdirSync(`${out}kernel`, { recursive: true });
+  chmodSync(fill("linux/mendbird-helper", `${out}kernel/linux`), 0o755);
+  fill("php/mendbird-helper.php", `${out}kernel/php.php`);
+  cpSync(`${here}../wordpress/mendbird-helper.php`, `${out}kernel/wordpress.php`);
+  cpSync(`${here}../laravel/src/Lister.php`, `${out}kernel/Lister.php`);
+  writeFileSync(`${out}kernel/image`, IMAGE);
+  // Each helper's list, one JSON line each, in the order of HELPERS.
+  writeFileSync(`${out}kernel/lists.sh`, [
+    "/h/linux --show | tr -d '\\n'; echo",
+    "php /h/php.php --show | tr -d '\\n'; echo",
+    `php -r 'define("ABSPATH", "/"); function add_action() {} function register_uninstall_hook() {} require "/h/wordpress.php"; echo json_encode(["software" => mendbird_helper_system()]), "\\n";'`,
+    `php -r 'require "/h/Lister.php"; echo json_encode(["software" => (new ReflectionMethod("Mendbird\\\\Helper\\\\Lister", "system"))->invoke(null)]), "\\n";'`,
+  ].join("\n") + "\n");
+  const HELPERS = ["linux", "php", "wordpress", "laravel"];
+  const run = await shAsync("docker", ["run", "--rm", "-v", `${out}kernel:/h:ro`, "debian:12", "sh", "-c",
+    "apt-get update -qq && apt-get install -y -qq php-cli linux-libc-dev >/dev/null && dpkg -s linux-libc-dev | grep -q '^Source: linux' && " +
+    "sh /h/lists.sh && echo --- && echo >> /var/lib/dpkg/status && cat /h/image >> /var/lib/dpkg/status && sh /h/lists.sh"], { timeout: 600000 });
+  const [before, after] = run.split("---\n").map(part => part.trim().split("\n").map(line => JSON.parse(line).software.filter(s => s.kind === "deb")));
+  HELPERS.forEach((helper, i) => {
+    check(before[i].length > 20 && !before[i].some(s => /^linux(-signed)?$|^linux-signed-/.test(s.name)), `${helper}: in a container, the kernel's headers are not sent as the kernel (${before[i].length} packages)`);
+    check(after[i].some(s => s.name === "linux" && s.version === "6.1.119-1") && !after[i].some(s => s.name.startsWith("linux-signed")), `${helper}: with a signed kernel image installed, it is sent as linux 6.1.119-1`);
+  });
+}
+
 // Apps on a Linux server: a real Django in a virtual environment, Node.js, PHP, Ruby and Rust packages, and a real Go
 // program, built here first. The helper must read every one as an ordinary user without running any of them.
 async function apps() {
@@ -312,6 +350,7 @@ try {
   if (!only || only === "php") await php();
   if (!only || only === "laravel") await laravel();
   if (!only || only === "linux") await linux();
+  if (!only || only === "kernel") await kernel();
   if (!only || only === "apps") await apps();
   if (!only || only === "github") await github();
 } finally {

@@ -4,7 +4,7 @@ Tags: security, vulnerabilities, updates, plugins, monitoring
 Requires at least: 5.5
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -65,6 +65,9 @@ No. It only reads. Mendbird tells you what to update, and you or your developer 
 2. Connected: Mendbird reads the same list every morning, and you can disconnect at any time.
 
 == Changelog ==
+
+= 1.3.0 =
+* Sends the server's Linux kernel only when one is installed, so a site in a container is not told its kernel needs updates.
 
 = 1.2.0 =
 * Sends the server's operating system and its packages, where the host lets them be read, so a server the system has patched is not reported by its headline version.

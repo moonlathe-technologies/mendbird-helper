@@ -1,6 +1,6 @@
 <?php
 /**
- * Mendbird helper for PHP sites: Joomla, Drupal, Laravel and hand built. Version 1.4.0.
+ * Mendbird helper for PHP sites: Joomla, Drupal, Laravel and hand built. Version 1.5.0.
  *
  * Put this one file in your site's public folder. It lets Mendbird read the exact version of PHP and its add-ons,
  * Joomla or Drupal if it finds them, every Composer package the site has installed, the JavaScript packages in its
@@ -29,7 +29,7 @@
 // Written in by Mendbird when you downloaded this copy. "Make a new key" in your Mendbird account retires it.
 const MENDBIRD_HELPER_KEY = '__MENDBIRD_KEY__';
 const MENDBIRD_HELPER_HOST = '__MENDBIRD_HOST__';
-const MENDBIRD_HELPER_VERSION = '1.4.0';
+const MENDBIRD_HELPER_VERSION = '1.5.0';
 
 /**
  * The first of these folders that holds the named file: this one, then up to three above it, and beside each of those
@@ -221,6 +221,26 @@ function mendbird_helper_packages()
 }
 
 /**
+ * One installed Debian or Ubuntu package, named by its source package as security notices are: "Source: glibc
+ * (2.41-12)" gives the name, and the version when that differs. Null for a package left out.
+ * Debian and Ubuntu build the kernel, its headers and its tools from one source package (linux, or linux-aws and
+ * the like). Only an installed kernel image is the running kernel: a container has none, and the headers it may carry
+ * (linux-libc-dev) never run, so those are left out. A signed image comes from linux-signed-amd64 or linux-signed-aws but
+ * carries the kernel's own version, so it goes under the kernel's name.
+ */
+function mendbird_helper_deb($package, $version, $entry)
+{
+    $source = preg_match('/^Source: (\S+)(?: \((\S+)\))?/m', $entry, $s) ? array($s[1], isset($s[2]) ? $s[2] : $version) : array($package, $version);
+    if (preg_match('/^linux(?:-signed)?(?:-(?:amd64|arm64|i386|hwe|aws|azure|gcp|gke|oracle|kvm|lowlatency|oem|raspi|ibm|nvidia|realtime)[\w.-]*)?$/', $source[0])) {
+        if (!preg_match('/^linux-image-(?:unsigned-)?\d/', $package)) {
+            return null;
+        }
+        $source = array(preg_replace('/^linux-signed(?:-(?:amd64|arm64|i386)$)?/', 'linux', $source[0]), $version);
+    }
+    return array('kind' => 'deb', 'name' => $source[0], 'version' => $source[1]);
+}
+
+/**
  * The server's system and its packages, from the files its package manager keeps (Debian and Ubuntu's dpkg status,
  * Alpine's apk database). Systems patch the web server, PHP and the rest without changing their headline version,
  * so this is what tells a patched nginx 1.26.3 from an old one. Named by source package, as security notices are.
@@ -239,12 +259,10 @@ function mendbird_helper_system()
             if (!preg_match('/^Status: .* installed$/m', $entry) || !preg_match('/^Package: (\S+)/m', $entry, $name) || !preg_match('/^Version: (\S+)/m', $entry, $version)) {
                 continue;
             }
-            // "Source: glibc (2.41-12)" names the source package, and its version when that differs.
-            if (preg_match('/^Source: (\S+)(?: \((\S+)\))?/m', $entry, $source)) {
-                $name[1] = $source[1];
-                $version[1] = isset($source[2]) ? $source[2] : $version[1];
+            $deb = mendbird_helper_deb($name[1], $version[1], $entry);
+            if ($deb) {
+                $packages['deb ' . $deb['name'] . ' ' . $deb['version']] = $deb;
             }
-            $packages['deb ' . $name[1] . ' ' . $version[1]] = array('kind' => 'deb', 'name' => $name[1], 'version' => $version[1]);
         }
     } elseif (@is_readable('/lib/apk/db/installed')) {
         foreach (preg_split('/\n\n+/', (string) @file_get_contents('/lib/apk/db/installed')) as $entry) {

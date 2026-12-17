@@ -5,7 +5,7 @@ namespace Mendbird\Helper;
 /** The list: names, versions and two settings. Nothing else is ever read. */
 final class Lister
 {
-    public const VERSION = '1.2.0';
+    public const VERSION = '1.3.0';
 
     // Folders that hold no code of their own, or whose packages are read from the record beside them.
     private const SKIP = ['.git', '.svn', 'node_modules', 'vendor', 'bower_components', 'cache', 'caches', 'tmp', 'temp',
@@ -142,11 +142,9 @@ final class Lister
         if (@is_readable('/var/lib/dpkg/status')) {
             foreach (preg_split('/\n\n+/', (string) @file_get_contents('/var/lib/dpkg/status')) as $entry) {
                 if (preg_match('/^Status: .* installed$/m', $entry) && preg_match('/^Package: (\S+)/m', $entry, $name) && preg_match('/^Version: (\S+)/m', $entry, $version)) {
-                    // "Source: glibc (2.41-12)" names the source package, as security notices do, and its version.
-                    if (preg_match('/^Source: (\S+)(?: \((\S+)\))?/m', $entry, $source)) {
-                        [$name[1], $version[1]] = [$source[1], $source[2] ?? $version[1]];
+                    if ($deb = self::deb($name[1], $version[1], $entry)) {
+                        $packages["deb {$deb['name']} {$deb['version']}"] = $deb;
                     }
-                    $packages["deb {$name[1]} {$version[1]}"] = ['kind' => 'deb', 'name' => $name[1], 'version' => $version[1]];
                 }
             }
         } elseif (@is_readable('/lib/apk/db/installed')) {
@@ -160,5 +158,25 @@ final class Lister
         ksort($packages);
         $version = preg_match('/^VERSION_ID="?([\w.]+)/m', $os, $v) ? $v[1] : '';
         return [['kind' => 'os', 'name' => strtolower($id[1]), 'version' => $version], ...array_values($packages)];
+    }
+
+    /**
+     * One installed Debian or Ubuntu package, named by its source package as security notices are: "Source: glibc
+     * (2.41-12)" gives the name, and the version when that differs. Null for a package left out.
+     * Debian and Ubuntu build the kernel, its headers and its tools from one source package (linux, or linux-aws and
+     * the like). Only an installed kernel image is the running kernel: a container has none, and the headers it may carry
+     * (linux-libc-dev) never run, so those are left out. A signed image comes from linux-signed-amd64 or linux-signed-aws but
+     * carries the kernel's own version, so it goes under the kernel's name.
+     */
+    private static function deb(string $package, string $version, string $entry): ?array
+    {
+        [$name, $from] = preg_match('/^Source: (\S+)(?: \((\S+)\))?/m', $entry, $s) ? [$s[1], $s[2] ?? $version] : [$package, $version];
+        if (preg_match('/^linux(?:-signed)?(?:-(?:amd64|arm64|i386|hwe|aws|azure|gcp|gke|oracle|kvm|lowlatency|oem|raspi|ibm|nvidia|realtime)[\w.-]*)?$/', $name)) {
+            if (!preg_match('/^linux-image-(?:unsigned-)?\d/', $package)) {
+                return null;
+            }
+            [$name, $from] = [preg_replace('/^linux-signed(?:-(?:amd64|arm64|i386)$)?/', 'linux', $name), $version];
+        }
+        return ['kind' => 'deb', 'name' => $name, 'version' => $from];
     }
 }

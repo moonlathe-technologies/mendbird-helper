@@ -1,5 +1,5 @@
 #!/bin/sh
-# Mendbird helper for Linux servers. Version 1.3.0.
+# Mendbird helper for Linux servers. Version 1.4.0.
 #
 # Lists the software this server runs: the operating system and its installed packages, the web server, PHP, Node.js
 # and the database, with their exact versions. Once a day it sends that list to Mendbird, which checks every version
@@ -37,7 +37,7 @@ umask 077
 # Written in by Mendbird when you downloaded this copy. "Make a new key" in your Mendbird account retires it.
 KEY='__MENDBIRD_KEY__'
 SITE='__MENDBIRD_SITE__'
-VERSION='1.3.0'
+VERSION='1.4.0'
 
 # Your own apps, if this server runs any: Python, Node.js, PHP, Ruby, Rust or Go. Put each app's folder here, separated
 # by spaces, or the path of a Go program. For example: APPS='/srv/shop /srv/api/bin/server'
@@ -86,8 +86,20 @@ list() {
 	printf '{"kind":"os","name":"%s","version":"%s"}' "${os_id:-linux}" "$os_version"
 
 	# The system's packages. On Debian and Ubuntu the source package is what security notices name.
+	# Debian and Ubuntu build the kernel, its headers and its tools from one source package (linux, or linux-aws and
+	# the like). Only an installed kernel image is the running kernel: a container has none, and the headers it may carry
+	# (linux-libc-dev) never run, so those are left out. A signed image comes from linux-signed-amd64 or linux-signed-aws but
+	# carries the kernel's own version, so it goes under the kernel's name.
 	if has dpkg-query; then
-		dpkg-query -W -f='${db:Status-Status} ${source:Package} ${source:Version}\n' 2>/dev/null | awk '$1 == "installed" { print $2, $3 }' | sort -u | entries deb
+		dpkg-query -W -f='${db:Status-Status} ${Package} ${Version} ${source:Package} ${source:Version}\n' 2>/dev/null | awk '$1 == "installed" {
+			name = $4; version = $5
+			if (name ~ /^linux(-signed)?(-(amd64|arm64|i386|hwe|aws|azure|gcp|gke|oracle|kvm|lowlatency|oem|raspi|ibm|nvidia|realtime)[A-Za-z0-9_.-]*)?$/) {
+				if ($2 !~ /^linux-image-(unsigned-)?[0-9]/) next
+				if (name ~ /^linux-signed-(amd64|arm64|i386)$/) name = "linux"; else sub(/^linux-signed/, "linux", name)
+				version = $3
+			}
+			print name, version
+		}' | sort -u | entries deb
 	elif has rpm; then
 		rpm -qa --qf '%{NAME} %{EPOCH}:%{VERSION}-%{RELEASE}\n' 2>/dev/null | sed 's/ (none):/ /' | sort -u | entries rpm
 	elif has apk; then
